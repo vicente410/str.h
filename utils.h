@@ -137,6 +137,14 @@ String_View sv_trim(String_View sv);
 String_View sv_trim_start(String_View sv);
 String_View sv_trim_end(String_View sv);
 
+bool sv_parse_any_char(char *out, String_View *sv);
+bool sv_parse_char(String_View *sv, char expect);
+bool sv_parse_char_if(char *out, String_View *sv, int (*pred)(int));
+bool sv_parse_sv(String_View *sv, String_View expect);
+bool sv_parse_size_t(size_t *n, String_View *sv);
+bool sv_parse_int(int *i, String_View *sv);
+bool sv_parse_strlit(String_View *out, String_View *sv);
+
 #endif                          // UTILS_H
 
 #ifdef UTILS_IMPLEMENTATION
@@ -441,4 +449,108 @@ String_View sv_trim_start(String_View sv) {
 String_View sv_trim_end(String_View sv) {
     return sv_slice_start(sv, sv_find_nth_pred(sv, isnotspace, -1) + 1);
 }
+
+bool sv_parse_any_char(char *out, String_View *sv) {
+    if (sv->count > 0) {
+	if (out) *out = da_first(sv);
+	sv_split_at(sv, 1);
+	return true;
+    } else {
+	return false;
+    }
+}
+
+bool sv_parse_char(String_View *sv, char expect) {
+    if (sv->count > 0 && da_first(sv) == expect) {
+	sv_split_at(sv, 1);
+	return true;
+    } else {
+	return false;
+    }
+}
+
+bool sv_parse_char_if(char *out, String_View *sv, int (*pred)(int)) {
+    if (sv->count > 0 && pred(da_first(sv))) {
+	if (out) *out = da_first(sv);
+	sv_split_at(sv, 1);
+	return true;
+    } else {
+	return false;
+    }
+}
+
+bool sv_parse_sv(String_View *sv, String_View expect) {
+    if (sv_starts_with(*sv, expect)) {
+	sv_split_at(sv, expect.count);
+	return true;
+    } else {
+	return false;
+    }
+}
+
+bool sv_parse_size_t(size_t *n, String_View *sv) {
+    char ch;
+
+    if (!sv_parse_char_if(&ch, sv, isdigit)) return false;
+    *n = ch - '0';
+
+    while (sv_parse_char_if(&ch, sv, isdigit)) {
+	*n *= 10;
+	*n += ch - '0';
+    }
+
+    return true;
+}
+
+bool sv_parse_int(int *i, String_View *sv) {
+    String_View backup = *sv;
+    bool neg = sv_parse_char(sv, '-');
+
+    if (!sv_parse_size_t((size_t*)i, sv)) {
+	*sv = backup;
+	return false;
+    }
+
+    if (neg) *i *= -1;
+    return true;
+}
+
+char escape_char(char escape) {
+    switch (escape) {
+    case '"':  return '"';
+    case '\\': return '\\';
+    case 'n':  return '\n';
+    case 't':  return '\t';
+    case '0':  return '\0';
+    default:
+	fprintf(stderr, "ERROR: Invalid escape sequence '\\%c'\n", escape);
+	exit(1);
+    }
+}
+
+bool sv_parse_strlit(String_View *out, String_View *sv) {
+    String_View backup = *sv;
+    String_Builder sb = {};
+    char ch;
+
+    if (!sv_parse_char(sv, '"')) return false;
+
+    while (sv_parse_any_char(&ch, sv)) {
+	switch (ch) {
+	case '"':
+	    *out = sv_from_sb(sb);
+	    return true;
+	case '\\':
+	    if (!sv_parse_any_char(&ch, sv)) break;
+	    da_push(&sb, escape_char(ch));
+	    break;
+	default:
+	    da_push(&sb, ch);
+	}
+    }
+
+    *sv = backup;
+    return false;
+}
+
 #endif                          // UTILS_IMPLEMENTATION
